@@ -50,3 +50,10 @@
  .ai-mode{font-size:11px}.ai-compose input{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){.ai-spin{animation:none}}
+
+.consult-alerts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:stretch}
+.consult-alerts>span{grid-column:1/-1;color:#657493}
+.consult-card{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px;min-width:0;height:auto;padding:12px 14px;border:1px solid #d6dfff;border-radius:12px;background:#f8faff;color:#354664;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
+.consult-card strong{font-size:14px;color:#3458dc}
+.consult-card:hover,.consult-card:focus-visible{background:#edf2ff;border-color:#6988ff}
+@media(max-width:1100px){.consult-alerts{grid-template-columns:1fr}.consult-alerts .link{justify-self:end}}

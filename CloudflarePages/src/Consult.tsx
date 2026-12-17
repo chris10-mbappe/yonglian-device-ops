@@ -1,13 +1,13 @@
 import {useState,useEffect,useRef} from 'react'
 import {Bot,Send,ShieldCheck,ClipboardPlus,HeartPulse,Database,LoaderCircle,BookOpen,Activity} from 'lucide-react'
-import {type Ctx,type Route,look,dt} from './data'
+import {type Ctx,type Route,look,dt,num,rate,kinds,type Alert} from './data'
 import {interview,identify,isSymptom,reportText} from './diagnosis'
 import {typeName,saveRecord,operating,currentAssessment} from './model'
 import {DevicePicker} from './Advice'
 import {Empty} from './Dashboard'
 import {service,standalone} from './service'
 import {askDevice,canRetry,modes,reasons,reportIssues,type Mode,type ModelStatus,type Turn} from './chat'
-import {prompts,alertQuestion} from './questions'
+import {alertQuestion} from './questions'
 import './consult.css'
 
 function ModelWait({mode}:{mode:Mode}){
@@ -85,6 +85,13 @@ function Trace({turn:t,device,index}:{turn:Turn,device:string,index:number}){
    {t.observations&&t.reason&&<small className="ai-reason">这轮未生成五步诊断报告。{t.reason==='static'||t.reason==='disabled'?'请在已接入模型的在线版生成报告。':'现场描述已保留，可重新生成。'}</small>}
  </div>
 }
+function shortReason(a:Alert){
+ if(a.kind===kinds[3])return (a.value>a.threshold?'超上限 ':'低于下限 ')+num(Math.abs(a.value-a.threshold))+' kWh'
+ if(a.kind===kinds[0])return '耗损率 '+num(a.value)+'%'
+ if(a.kind==='巡检告警')return [a.fault_type,a.metric,num(a.value),a.unit].filter(Boolean).join(' ')
+ return (a.device_id?'用电量':'组均值')+(a.baseline?'超出基线 '+rate(a.value-a.baseline,a.baseline):'高于零基线 '+num(a.value)+' kWh')
+}
+
 export function Consult({c,route}:{c:Ctx,route:Route}){
  const {s,go}=c
  const [batch,rotate]=useState(0)
@@ -142,7 +149,7 @@ export function Consult({c,route}:{c:Ctx,route:Route}){
      })
    }finally{controller.current=null}
  }
- const start=()=>{link(false);set([]);input('');warn('');rotate(0)}
+ const start=()=>{if(route.filter){go(12,'',d.id);return}link(false);set([]);input('');warn('');rotate(0)}
  const archive=async()=>{
    if(!last?.answer||disabled||!last.facts||(!last.facts.rows.length&&!result))return
    lock(true)
@@ -161,7 +168,11 @@ export function Consult({c,route}:{c:Ctx,route:Route}){
    }finally{lock(false)}
  }
  const assessment=currentAssessment(s,d)
- const suggested=q?q.slice(1):turns.length?['还有哪些未结工单？','最近四周能耗怎样？','下一步要核对什么？']:prompts(s,d,batch)
+ const suggested=q?q.slice(1):turns.length?['还有哪些未结工单？','最近四周能耗怎样？','下一步要核对什么？']:[]
+ const {dev,gn,groupDevices}=look(s)
+ const alerts=turns.length?[]:s.alerts.filter(a=>a.device_id?dev(a.device_id):groupDevices(a.group_id).length)
+ const offset=batch*3%Math.max(1,alerts.length)
+ const cards=Array.from({length:Math.min(3,alerts.length)},(_,i)=>alerts[(offset+i)%alerts.length])
  return <>
  <section className="panel care-bar"><DevicePicker c={c} page={12} id={d.id} retired={!!d.retired}/>
  <div className="inline wrap"><button className="btn" onClick={()=>go(11,'',d.id)}><HeartPulse size={16}/>健康档案</button><button disabled={disabled} className="btn soft" onClick={start}>重新问诊</button></div></section>
@@ -188,9 +199,22 @@ export function Consult({c,route}:{c:Ctx,route:Route}){
     {localPrompts[i]&&<div className="speech">{localPrompts[i]}</div>}
   </div>)}
   <div className="ai-compose">
-   {!pending&&<div className="inline wrap">{suggested.map(v=><button disabled={disabled} className="suggest" key={v} onClick={()=>send(v)}>{v}</button>)}{!turns.length&&<button className="link" onClick={()=>rotate(v=>v+1)}>换一组</button>}</div>}
+   {!pending&&(turns.length?<div className="inline wrap">{suggested.map(v=><button disabled={disabled} className="suggest" key={v} onClick={()=>send(v)}>{v}</button>)}</div>:
+    <div className="consult-alerts">
+     {cards.map(a=>{
+       const [,month,day]=dt(a.time).split(' ')[0].split('-')
+       const target=a.device_id?dev(a.device_id)?.name:gn(a.group_id)
+       return <button type="button" className="consult-card" disabled={disabled} key={a.id}
+         onClick={()=>go(12,String(a.id),a.device_id||groupDevices(a.group_id)[0].id)}>
+         <span>{Number(month)}月{Number(day)}日 · {target}</span>
+         <strong>{shortReason(a)}</strong>
+       </button>
+     })}
+     {!cards.length&&<span>暂无可问诊的告警，可直接输入问题</span>}
+     {alerts.length>3&&<button className="link" disabled={disabled} onClick={()=>rotate(v=>v+1)}>换一组</button>}
+    </div>)}
    {online?.enabled&&first>=0&&!disabled&&requested<0&&<div><button className="btn soft" onClick={()=>send('根据现有描述生成五步诊断报告')}><BookOpen size={15}/>生成五步诊断报告</button></div>}
-   <form className="ask-form" onSubmit={e=>{e.preventDefault();send(message)}}><input aria-label="描述现象" placeholder={pending?'正在查询和分析…':turns.length?'补充现场信息，或继续提问…':'例如，'+suggested[0]} value={message} onChange={e=>input(e.target.value)}/>{pending?<button type="button" className="btn" onClick={()=>controller.current?.abort()}>停止等待</button>:<button type="submit" className="btn primary" disabled={disabled||!message.trim()}><Send size={15}/>发送</button>}</form>
+   <form className="ask-form" onSubmit={e=>{e.preventDefault();send(message)}}><input aria-label="描述现象" placeholder={pending?'正在查询和分析…':turns.length?'补充现场信息，或继续提问…':'选择上方告警，或描述当前设备的现场情况'} value={message} onChange={e=>input(e.target.value)}/>{pending?<button type="button" className="btn" onClick={()=>controller.current?.abort()}>停止等待</button>:<button type="submit" className="btn primary" disabled={disabled||!message.trim()}><Send size={15}/>发送</button>}</form>
    <small>{standalone?'本机查询，问诊数据保留在此浏览器。':'在线问答向 AstraFlow 发送问题、最近 3 轮对话和设备摘要。报告使用本次问诊的现场描述和设备记录。请勿输入隐私或密钥。'}回写后档案可公开查看。</small>
    {warning&&<p className="risk" role="alert">{warning}</p>}
   </div>
